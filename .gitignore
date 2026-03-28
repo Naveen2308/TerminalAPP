@@ -1,0 +1,23 @@
+# Dependency directories
+node_modules/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Build artifacts
+dist/
+build/
+bin/
+*.exe
+*.AppImage
+
+# Electron / Vite specific
+.vite/
+.eslintcache
+
+# Project specific logs/data
+*.log
+*.sqlite
+AppData/
+history.log
