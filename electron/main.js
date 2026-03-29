@@ -44,7 +44,10 @@ function startBackend() {
     backendPath = path.join(process.resourcesPath, 'bin', 'backend');
   } else {
     // In development, use the python venv
-    backendPath = path.join(__dirname, '..', 'backend', 'venv', 'bin', 'python3');
+    const isWindows = process.platform === 'win32';
+    backendPath = isWindows 
+      ? path.join(__dirname, '..', 'backend', 'venv', 'Scripts', 'python.exe')
+      : path.join(__dirname, '..', 'backend', 'venv', 'bin', 'python3');
     args = [path.join(__dirname, '..', 'backend', 'main.py')];
   }
 

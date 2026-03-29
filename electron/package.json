@@ -24,7 +24,8 @@
       "../frontend/dist/**/*"
     ],
     "win": {
-      "target": "nsis"
+      "target": "zip",
+      "cscLink": null
     },
     "extraResources": [
       {
@@ -35,5 +36,8 @@
         ]
       }
     ]
+  },
+  "dependencies": {
+    "wait-on": "^9.0.4"
   }
 }

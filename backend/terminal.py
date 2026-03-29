@@ -1,12 +1,20 @@
 import os
-import pty
-import fcntl
-import termios
-import struct
 import pyte
 import asyncio
 import signal
+import platform
 from platformdirs import user_data_dir
+
+# Conditionally import platform-specific modules
+if platform.system() == 'Windows':
+    from winpty import PTY
+    is_windows = True
+else:
+    import pty
+    import fcntl
+    import termios
+    import struct
+    is_windows = False
 
 # Setup AppData directory for TerminalApp
 APP_NAME = "AntigravityTerminal"
@@ -20,29 +28,45 @@ class TerminalManager:
         self.cols = cols
         self.screen = pyte.Screen(cols, rows)
         self.stream = pyte.Stream(self.screen)
-        self.fd = None
+        self.pty = None
         self.pid = None
+        self.fd = None
 
-    def start(self, shell="/bin/bash"):
-        pid, fd = pty.fork()
-        if pid == 0:  # Child process
-            os.environ["TERM"] = "linux"
-            os.execl(shell, shell)
-        else:  # Parent process
-            self.pid = pid
-            self.fd = fd
-            # Set non-blocking
-            fl = fcntl.fcntl(fd, fcntl.F_GETFL)
-            fcntl.fcntl(fd, fcntl.F_SETFL, fl | os.O_NONBLOCK)
-            self.set_size(self.rows, self.cols)
+    def start(self, shell=None):
+        if is_windows:
+            if shell is None:
+                shell = "powershell.exe"
+            print(f"DEBUG: Attempting to spawn PTY with shell: {shell}", flush=True)
+            self.pty = PTY(self.cols, self.rows)
+            self.pty.spawn(shell)
+            print(f"DEBUG: Windows PTY spawned successfully", flush=True)
+        else:
+            if shell is None:
+                shell = "/bin/bash"
+            pid, fd = pty.fork()
+            if pid == 0:  # Child process
+                os.environ["TERM"] = "linux"
+                os.execl(shell, shell)
+            else:  # Parent process
+                self.pid = pid
+                self.fd = fd
+                # Set non-blocking
+                fl = fcntl.fcntl(fd, fcntl.F_GETFL)
+                fcntl.fcntl(fd, fcntl.F_SETFL, fl | os.O_NONBLOCK)
+                self.set_size(self.rows, self.cols)
 
     def set_size(self, rows, cols):
         self.rows = rows
         self.cols = cols
         self.screen.resize(rows, cols)
-        # Set terminal window size
-        winsize = struct.pack("HHHH", rows, cols, 0, 0)
-        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, winsize)
+        if is_windows:
+            if self.pty:
+                self.pty.set_size(cols, rows)
+        else:
+            if self.fd:
+                # Set terminal window size
+                winsize = struct.pack("HHHH", rows, cols, 0, 0)
+                fcntl.ioctl(self.fd, termios.TIOCSWINSZ, winsize)
 
     def _log_to_history(self, data):
         try:
@@ -51,36 +75,39 @@ class TerminalManager:
         except Exception:
             pass
 
-    async def read_from_pty(self):
-        if self.fd is None:
-            return
-        
-        while True:
-            try:
-                # Use a small wait to prevent blocking the event loop entirely
-                await asyncio.sleep(0.01)
-                data = os.read(self.fd, 4096).decode('utf-8', errors='ignore')
-                if data:
-                    self.stream.feed(data)
-                    self._log_to_history(data)
-            except (OSError, UnicodeDecodeError):
-                break
-
     def read(self):
         try:
-            data = os.read(self.fd, 1024)
-            if data:
-                self.stream.feed(data.decode("utf-8", errors="ignore"))
-                return True
-        except BlockingIOError:
+            if is_windows:
+                if self.pty:
+                    # pywinpty 3.x's read(blocking=False) returns a string
+                    data = self.pty.read(False) 
+                    if data:
+                        print(f"DEBUG: Read data: {repr(data[:50])}", flush=True)
+                        self.stream.feed(data)
+                        self._log_to_history(data)
+                        return True
+                    # else:
+                    #     print("DEBUG: Read returned empty", flush=True)
+            else:
+                data = os.read(self.fd, 4096)
+                if data:
+                    self.stream.feed(data.decode("utf-8", errors="ignore"))
+                    self._log_to_history(data.decode("utf-8", errors="ignore"))
+                    return True
+        except (BlockingIOError, EOFError):
             pass
-        except OSError:
+        except Exception as e:
+            print(f"DEBUG: Read error: {e}", flush=True)
             return False
         return False
 
     def write(self, data):
-        if self.fd:
-            os.write(self.fd, data.encode("utf-8"))
+        if is_windows:
+            if self.pty:
+                self.pty.write(data)
+        else:
+            if self.fd:
+                os.write(self.fd, data.encode("utf-8"))
 
     def get_buffer(self):
         # pyte.Screen.display returns a list of strings
@@ -90,9 +117,17 @@ class TerminalManager:
         }
 
     def stop(self):
-        if self.pid:
-            try:
-                os.kill(self.pid, signal.SIGTERM)
-            except OSError:
-                pass
-            os.close(self.fd)
+        if is_windows:
+            if self.pty:
+                # winpty.PTY handles cleanup on deletion; no explicit close() exists
+                self.pty = None 
+        else:
+            if self.pid:
+                try:
+                    os.kill(self.pid, signal.SIGTERM)
+                except OSError:
+                    pass
+                os.close(self.fd)
+
+# Global singleton instance
+manager = TerminalManager(rows=24, cols=80)

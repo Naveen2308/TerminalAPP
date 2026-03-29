@@ -3,35 +3,57 @@ import React, { useState, useEffect, useRef } from 'react';
 const Terminal = ({ fontSize = 14, fontFamily = 'Fira Code', cursorStyle = 'block', blinkMode = 'normal' }) => {
   const [screen, setScreen] = useState([]);
   const [cursor, setCursor] = useState({ x: 0, y: 0 });
+  const [status, setStatus] = useState('Initializing...');
+  const [error, setError] = useState(null);
   const [connected, setConnected] = useState(false);
   const ws = useRef(null);
   const terminalRef = useRef(null);
   const screenRef = useRef(null);
 
   useEffect(() => {
-    // Connect to WebSocket backend
-    ws.current = new WebSocket('ws://localhost:8000/terminal');
+    let connectTimer;
+    
+    const connect = () => {
+      setStatus('Connecting to 127.0.0.1:8000...');
+      // Try 127.0.0.1 as default
+      ws.current = new WebSocket('ws://127.0.0.1:8000/terminal');
 
-    ws.current.onopen = () => {
-      setConnected(true);
-      console.log('Connected to terminal backend');
+      ws.current.onopen = () => {
+        setConnected(true);
+        setStatus('Connected');
+        setError(null);
+        console.log('Connected to terminal backend');
+      };
+
+      ws.current.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        setScreen(data.screen || []);
+        setCursor(data.cursor || { x: 0, y: 0 });
+        if (!connected) setConnected(true);
+      };
+
+      ws.current.onerror = (e) => {
+        console.error('Terminal WebSocket Error:', e);
+        setError('WebSocket Error');
+        setStatus('Failed to reach backend');
+      };
+
+      ws.current.onclose = () => {
+        setConnected(false);
+        setStatus('Disconnected');
+        // Try to reconnect after 3 seconds
+        connectTimer = setTimeout(connect, 3000);
+      };
     };
 
-    ws.current.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      setScreen(data.screen || []);
-      setCursor(data.cursor || { x: 0, y: 0 });
-    };
-
-    ws.current.onclose = () => {
-      setConnected(false);
-      console.log('Disconnected from terminal backend');
-    };
+    // Initial delay to ensure backend is ready
+    connectTimer = setTimeout(connect, 500);
 
     return () => {
+      clearTimeout(connectTimer);
       if (ws.current) ws.current.close();
     };
-  }, []);
+  }, []); // Only on mount
 
   useEffect(() => {
     if (!terminalRef.current) return;
@@ -157,9 +179,10 @@ const Terminal = ({ fontSize = 14, fontFamily = 'Fira Code', cursorStyle = 'bloc
           </div>
         ))}
       </div>
-      {!connected && (
+      {(!connected || screen.length === 0) && (
         <div className="status-overlay">
-          Connecting to Kernel...
+          <div style={{ color: error ? '#ff4444' : 'inherit' }}>{status} (Build V2.0)</div>
+          {error && <div style={{ fontSize: '10px', marginTop: '5px', opacity: 0.7 }}>Check if backend is running on 127.0.0.1:8000</div>}
         </div>
       )}
       <style dangerouslySetInnerHTML={{ __html: `

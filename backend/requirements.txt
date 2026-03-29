@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+pyte
+platformdirs
+pywinpty
+websockets
+langgraph
+langchain
+langchain-openai
+langchain-anthropic
+python-dotenv
+langchain-community
+deepagents
